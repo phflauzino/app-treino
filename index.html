@@ -54,7 +54,7 @@
   .ex { padding: 10px 0; border-top: 1px solid var(--line); }
   .ex:first-child { border-top: 0; }
   .num { width: 70px; text-align: center; }
-  .sets { display: grid; grid-template-columns: 30px 72px 1fr 1fr 40px; gap: 6px; align-items: center; margin-top: 8px; }
+  .sets { display: grid; grid-template-columns: 38px 70px 1fr 1fr 40px; gap: 6px; align-items: center; margin-top: 8px; }
   .sets .hd { font-size: 12px; color: var(--muted); text-align: center; }
   .sets .n { text-align: center; color: var(--muted); }
   .chk { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: transparent; font-size: 20px; }
@@ -85,6 +85,16 @@
   button.vid { background: var(--card2); color: var(--accent); border: 0; border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
   .video { position: relative; padding-top: 56.25%; border-radius: 12px; overflow: hidden; background: #000; }
   .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .sets button.tipo { background: var(--card2); border: 1px solid var(--line); border-radius: 8px; height: 40px; color: var(--text);
+    font-weight: 700; font-size: 15px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 1px; }
+  .t-f { color: var(--danger); font-weight: 800; }
+  .t-b { color: #f5a524; font-weight: 800; }
+  .medal-sm { font-size: 12px; }
+  .tipo-ic { width: 32px; text-align: center; font-weight: 800; font-size: 18px; }
+  .grp-btn.sel { border-color: var(--accent); }
+  .grp-btn.row { display: flex; gap: 10px; }
+  button.sm.add { white-space: nowrap; }
+  button.sm.add { color: var(--accent); font-weight: 600; }
   .stat { display: inline-flex; gap: 4px; align-items: center; margin-right: 12px; }
 </style>
 </head>
@@ -287,7 +297,7 @@ function viewSessao() {
     <div class="sets">
       <div class="hd">Série</div><div class="hd">Último treino</div><div class="hd">Carga (kg)</div><div class="hd">Reps</div><div class="hd">Feito</div>
       ${e.series.map((st, si) => `
-        <div class="n">${st.recorde ? `<span class="medal" title="Recorde">🏅</span>` : si + 1}</div>
+        <button class="n tipo" onclick="menuSerie(${ei},${si})">${rotuloSerie(e.series, si)}</button>
         <div class="ant">${st.prevCarga !== "" || st.prevReps !== "" ? `${esc(st.prevCarga || "-")}kg × ${esc(st.prevReps || "-")}` : "—"}</div>
         <input inputmode="decimal" value="${esc(st.carga)}" placeholder="${esc(st.prevCarga || "kg")}"
           oninput="setS(${ei},${si},'carga',this.value)">
@@ -296,8 +306,8 @@ function viewSessao() {
         <button class="chk ${st.feito ? "on" : ""}" onclick="toggleS(${ei},${si})">✓</button>`).join("")}
     </div>
     <div class="row" style="margin-top:8px;gap:6px">
-      <button class="sm" onclick="addSerie(${ei})">+ Série</button>
-      ${e.series.length > 1 ? `<button class="sm" onclick="rmSerie(${ei})">− Série</button>` : ""}
+      <button class="sm add" onclick="addSerie(${ei})">+ Adicionar série</button>
+      <span class="muted" style="font-size:12px">Toque no número da série para mudar o tipo</span>
     </div>
     <label class="lbl">Ajustes da máquina</label>
     <textarea rows="2" placeholder="Ex.: banco na posição 4, encosto 3" oninput="setTxt(${ei},'ajustes',this.value)">${esc(e.ajustes)}</textarea>
@@ -314,7 +324,7 @@ function setS(ei, si, k, v) {
   if (k === "carga" && e.series[si].feito) { // atualiza medalhas sem perder o foco do campo
     marcarRecordes(e);
     const cards = document.querySelectorAll("#app .card");
-    cards[ei]?.querySelectorAll(".sets .n").forEach((n, i) => n.innerHTML = e.series[i].recorde ? `<span class="medal">🏅</span>` : i + 1);
+    cards[ei]?.querySelectorAll(".sets .n").forEach((n, i) => n.innerHTML = rotuloSerie(e.series, i));
   }
 }
 function setTxt(ei, k, v) { db.sessao.exercicios[ei][k] = v; save(); }
@@ -328,8 +338,35 @@ function toggleS(ei, si) {
   save(); const y = window.scrollY; viewSessao(); window.scrollTo(0, y);
 }
 function addSerie(ei) { const e = db.sessao.exercicios[ei];
-  e.series.push({ carga: "", reps: "", feito: false, prevCarga: "", prevReps: "" }); save(); viewSessao(); }
-function rmSerie(ei) { db.sessao.exercicios[ei].series.pop(); save(); viewSessao(); }
+  e.series.push({ carga: "", reps: "", feito: false, prevCarga: "", prevReps: "", tipo: "normal" });
+  save(); const y = window.scrollY; viewSessao(); window.scrollTo(0, y); }
+/* Tipos de série: normal (número), até a falha (F vermelho), back-off (B) */
+const TIPOS = {
+  normal: { nome: "Série normal", desc: "Mostra o número da série" },
+  falha: { nome: "Até a falha", desc: "Marcada com F vermelho" },
+  backoff: { nome: "Back-off set", desc: "Série mais leve depois da principal, marcada com B" }
+};
+function rotuloTipo(series, i) {
+  const t = series[i].tipo || "normal";
+  if (t === "falha") return `<span class="t-f">F</span>`;
+  if (t === "backoff") return `<span class="t-b">B</span>`;
+  return String(series.slice(0, i + 1).filter(x => (x.tipo || "normal") === "normal").length);
+}
+function rotuloSerie(series, i) {
+  return rotuloTipo(series, i) + (series[i].recorde ? `<span class="medal-sm" title="Recorde">🏅</span>` : "");
+}
+function menuSerie(ei, si) {
+  const e = db.sessao.exercicios[ei], atual = e.series[si].tipo || "normal";
+  $("#sheet-root").innerHTML = `<div class="sheet-bg" onclick="if(event.target===this)fecharSheet()"><div class="sheet">
+    <div class="row" style="margin-bottom:10px"><h2 class="grow">${esc(e.nome)} · série ${si + 1}</h2><button class="icon" onclick="fecharSheet()">✕</button></div>
+    ${Object.entries(TIPOS).map(([k, t]) => `<button class="grp-btn row ${k === atual ? "sel" : ""}" onclick="setTipo(${ei},${si},'${k}')">
+      <span class="tipo-ic">${k === "falha" ? `<span class="t-f">F</span>` : k === "backoff" ? `<span class="t-b">B</span>` : "1"}</span>
+      <span class="grow"><b>${t.nome}</b><br><span class="muted">${t.desc}</span></span>${k === atual ? "✓" : ""}</button>`).join("")}
+    <button class="grp-btn row" style="color:var(--danger)" onclick="rmSerieIdx(${ei},${si})"><span class="tipo-ic">✕</span><b class="grow">Remover série</b></button>
+  </div></div>`;
+}
+function setTipo(ei, si, tipo) { db.sessao.exercicios[ei].series[si].tipo = tipo; save(); fecharSheet(); const y = window.scrollY; viewSessao(); window.scrollTo(0, y); }
+function rmSerieIdx(ei, si) { db.sessao.exercicios[ei].series.splice(si, 1); save(); fecharSheet(); const y = window.scrollY; viewSessao(); window.scrollTo(0, y); }
 function finalizar() {
   const s = db.sessao;
   if (!confirm("Finalizar e salvar este treino?")) return;
@@ -337,7 +374,7 @@ function finalizar() {
   const exercicios = s.exercicios.map(e => ({ nome: e.nome, grupo: e.grupo,
       ajustes: (e.ajustes || "").trim(), comentario: (e.comentario || "").trim(),
       series: e.series.filter(x => x.feito || x.carga !== "" || x.reps !== "")
-        .map(x => ({ carga: x.carga, reps: x.reps, recorde: !!x.recorde })) }))
+        .map(x => ({ carga: x.carga, reps: x.reps, recorde: !!x.recorde, tipo: x.tipo || "normal" })) }))
     .filter(e => e.series.length || e.comentario);
   const volume = exercicios.reduce((a, e) => a + e.series.reduce((b, x) => b + num(x.carga) * num(x.reps), 0), 0);
   const recordes = [];
@@ -501,7 +538,7 @@ function viewHistorico() {
           ${r.recordes ? `<span class="stat">🏅 ${r.recordes} recorde(s)</span>` : ""}</div></div>
         <button class="icon" onclick="rmHist('${r.id}')">✕</button></div>
       ${r.exercicios.map(e => `<div class="ex"><b>${esc(e.nome)}</b><div style="margin-top:4px">
-        ${e.series.map((s, i) => `<span class="pill">${s.recorde ? "🏅" : i + 1 + ":"} ${esc(s.carga || "-")}kg × ${esc(s.reps || "-")}</span>`).join("")}</div>
+        ${e.series.map((s, i) => `<span class="pill">${rotuloTipo(e.series, i)}${s.recorde ? " 🏅" : ""} · ${esc(s.carga || "-")}kg × ${esc(s.reps || "-")}</span>`).join("")}</div>
         ${e.ajustes ? `<div class="note"><b>Ajustes:</b> ${esc(e.ajustes)}</div>` : ""}
         ${e.comentario ? `<div class="note"><b>Comentário:</b> ${esc(e.comentario)}</div>` : ""}</div>`).join("")}
     </div>`;
