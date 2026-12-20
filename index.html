@@ -40,7 +40,10 @@
   button.btn.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
   button.sm { background: var(--card2); color: var(--text); border: 0; border-radius: 8px; padding: 8px 12px; font-size: 14px; }
   button.icon { background: none; border: 0; color: var(--muted); font-size: 20px; padding: 6px 8px; }
-  input, select { background: var(--card2); color: var(--text); border: 1px solid var(--line);
+  textarea { resize: vertical; font-family: inherit; }
+  .lbl { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  .note { font-size: 14px; color: var(--muted); margin-top: 6px; white-space: pre-wrap; }
+  input, select, textarea { background: var(--card2); color: var(--text); border: 1px solid var(--line);
     border-radius: 10px; padding: 10px 12px; font-size: 16px; width: 100%; }
   input:focus { outline: 2px solid var(--accent); border-color: transparent; }
   .days { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
@@ -197,6 +200,13 @@ function ultimaVez(nome, treinoId) {
   }
   return null;
 }
+function ultimoTexto(nome, campo) {
+  for (let i = db.historico.length - 1; i >= 0; i--) {
+    const e = db.historico[i].exercicios.find(x => x.nome === nome && x[campo]);
+    if (e) return e[campo];
+  }
+  return "";
+}
 function recordeAnterior(nome) {
   let max = 0;
   for (const r of db.historico) for (const e of r.exercicios) if (e.nome === nome)
@@ -210,6 +220,7 @@ function iniciar(id) {
     exercicios: t.exercicios.map(e => {
       const prev = ultimaVez(e.nome, t.id);
       return { nome: e.nome, grupo: e.grupo, metaSeries: e.series, metaReps: e.reps, recorde: recordeAnterior(e.nome),
+        ajustes: ultimoTexto(e.nome, "ajustes"), comentario: "", prevComentario: prev?.comentario || "",
         series: Array.from({ length: +e.series || 1 }, (_, i) => ({
           carga: "", reps: "", feito: false,
           prevCarga: prev?.series[i]?.carga ?? "", prevReps: prev?.series[i]?.reps ?? "" })) };
@@ -251,6 +262,10 @@ function viewSessao() {
       <button class="sm" onclick="addSerie(${ei})">+ Série</button>
       ${e.series.length > 1 ? `<button class="sm" onclick="rmSerie(${ei})">− Série</button>` : ""}
     </div>
+    <label class="lbl">Ajustes da máquina</label>
+    <textarea rows="2" placeholder="Ex.: banco na posição 4, encosto 3" oninput="setTxt(${ei},'ajustes',this.value)">${esc(e.ajustes)}</textarea>
+    <label class="lbl">Comentário</label>
+    <textarea rows="2" placeholder="${e.prevComentario ? "Última vez: " + esc(e.prevComentario) : "Como foi o exercício?"}" oninput="setTxt(${ei},'comentario',this.value)">${esc(e.comentario)}</textarea>
   </div>`).join("");
   h += `<div class="stack"><button class="btn" onclick="finalizar()">Finalizar treino</button>
     <button class="btn danger" onclick="cancelar()">Descartar treino</button></div>`;
@@ -265,6 +280,7 @@ function setS(ei, si, k, v) {
     cards[ei]?.querySelectorAll(".sets .n").forEach((n, i) => n.innerHTML = e.series[i].recorde ? `<span class="medal">🏅</span>` : i + 1);
   }
 }
+function setTxt(ei, k, v) { db.sessao.exercicios[ei][k] = v; save(); }
 function toggleS(ei, si) {
   const e = db.sessao.exercicios[ei], st = e.series[si];
   st.feito = !st.feito;
@@ -282,9 +298,10 @@ function finalizar() {
   if (!confirm("Finalizar e salvar este treino?")) return;
   s.exercicios.forEach(marcarRecordes);
   const exercicios = s.exercicios.map(e => ({ nome: e.nome, grupo: e.grupo,
+      ajustes: (e.ajustes || "").trim(), comentario: (e.comentario || "").trim(),
       series: e.series.filter(x => x.feito || x.carga !== "" || x.reps !== "")
         .map(x => ({ carga: x.carga, reps: x.reps, recorde: !!x.recorde })) }))
-    .filter(e => e.series.length);
+    .filter(e => e.series.length || e.comentario);
   const volume = exercicios.reduce((a, e) => a + e.series.reduce((b, x) => b + num(x.carga) * num(x.reps), 0), 0);
   const recordes = [];
   exercicios.forEach(e => e.series.forEach(x => x.recorde && recordes.push({ nome: e.nome, carga: x.carga, reps: x.reps })));
@@ -446,7 +463,9 @@ function viewHistorico() {
           ${r.recordes ? `<span class="stat">🏅 ${r.recordes} recorde(s)</span>` : ""}</div></div>
         <button class="icon" onclick="rmHist('${r.id}')">✕</button></div>
       ${r.exercicios.map(e => `<div class="ex"><b>${esc(e.nome)}</b><div style="margin-top:4px">
-        ${e.series.map((s, i) => `<span class="pill">${s.recorde ? "🏅" : i + 1 + ":"} ${esc(s.carga || "-")}kg × ${esc(s.reps || "-")}</span>`).join("")}</div></div>`).join("")}
+        ${e.series.map((s, i) => `<span class="pill">${s.recorde ? "🏅" : i + 1 + ":"} ${esc(s.carga || "-")}kg × ${esc(s.reps || "-")}</span>`).join("")}</div>
+        ${e.ajustes ? `<div class="note"><b>Ajustes:</b> ${esc(e.ajustes)}</div>` : ""}
+        ${e.comentario ? `<div class="note"><b>Comentário:</b> ${esc(e.comentario)}</div>` : ""}</div>`).join("")}
     </div>`;
   }).join("");
 }
