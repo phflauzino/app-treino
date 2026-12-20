@@ -506,7 +506,12 @@ function viewHistorico() {
 function rmHist(id) { if (confirm("Apagar este registro?")) { db.historico = db.historico.filter(r => r.id !== id); save(); render(); } }
 
 render();
-if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  // Quando sair versão nova, recarrega sozinho (só se não estiver no meio de um treino)
+  const tinhaSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (tinhaSW && !db.sessao) location.reload(); });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
+}
 </script>
 </body>
 </html>
