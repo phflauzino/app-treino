@@ -64,6 +64,13 @@
   .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
   .prev { font-size: 12px; color: var(--muted); }
   .stack > * + * { margin-top: 8px; }
+  button.btn.ok { background: var(--ok); }
+  button.btn.big { padding: 18px; font-size: 20px; }
+  .toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: var(--ok); color: #fff; padding: 10px 18px; border-radius: 999px; font-weight: 600; z-index: 30; }
+  .timer { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; color: var(--ok); }
+  .card.tap { cursor: pointer; }
+  .stat { display: inline-flex; gap: 4px; align-items: center; margin-right: 12px; }
 </style>
 </head>
 <body>
@@ -109,13 +116,14 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&l
 const $ = s => document.querySelector(s);
 
 /* ---------- Navegação ---------- */
-let tab = "hoje", editId = null;
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; editId = null; render(); });
+let tab = "hoje", editId = null, verId = null, timerId = null;
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; editId = null; verId = null; render(); });
 
 function render() {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   $("#hdr-extra").innerHTML = "";
-  if (tab === "hoje") db.sessao ? viewSessao() : viewHoje();
+  clearInterval(timerId);
+  if (tab === "hoje") db.sessao ? viewSessao() : verId ? viewPreview() : viewHoje();
   else if (tab === "ficha") editId ? viewEditar() : viewFicha();
   else viewHistorico();
   window.scrollTo(0, 0);
@@ -139,12 +147,33 @@ function viewHoje() {
   $("#app").innerHTML = h;
 }
 function cardIniciar(t) {
-  return `<div class="card">
-    <h2>${esc(t.nome)}</h2>
+  return `<div class="card row tap" onclick="verId='${t.id}';render()">
+    <div class="grow"><h2>${esc(t.nome)}</h2>
     <div class="muted">${t.dias.map(d => DIAS[d]).join(", ") || "Sem dia definido"} · ${t.exercicios.length} exercício(s)</div>
-    <div class="muted" style="margin:6px 0 10px">${t.exercicios.slice(0, 4).map(e => esc(e.nome)).join(" · ")}${t.exercicios.length > 4 ? " ..." : ""}</div>
-    <button class="btn" ${t.exercicios.length ? "" : "disabled"} onclick="iniciar('${t.id}')">Começar treino</button>
+    <div class="muted" style="margin-top:6px">${t.exercicios.slice(0, 4).map(e => esc(e.nome)).join(" · ")}${t.exercicios.length > 4 ? " ..." : ""}</div></div>
+    <span class="muted">›</span>
   </div>`;
+}
+function viewPreview() {
+  const t = db.treinos.find(x => x.id === verId);
+  if (!t) { verId = null; return render(); }
+  $("#title").innerHTML = `<button class="icon" onclick="verId=null;render()">‹</button> ${esc(t.nome)}`;
+  const ult = [...db.historico].reverse().find(r => r.treinoId === t.id);
+  let h = ult ? `<div class="muted" style="margin-bottom:10px">Última vez: ${new Date(ult.data).toLocaleDateString("pt-BR")}${ult.duracao ? " · " + fmtDur(ult.duracao) : ""}</div>` : "";
+  h += t.exercicios.length ? `<div class="card">${t.exercicios.map(e => `<div class="ex row">
+      <div class="grow"><b>${esc(e.nome)}</b><div class="muted">${esc(e.grupo)}</div></div>
+      <span class="pill">${esc(e.series)} × ${esc(e.reps)}</span></div>`).join("")}</div>
+    <button class="btn ok big" onclick="iniciar('${t.id}')">▶ Start</button>` :
+    `<div class="card muted">Este treino ainda não tem exercícios. Adicione na aba Ficha.</div>`;
+  $("#app").innerHTML = h;
+}
+function fmtTempo(ms) {
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(ss).padStart(2, "0");
+}
+function fmtDur(ms) {
+  const m = Math.round(ms / 60000);
+  return m < 60 ? m + " min" : Math.floor(m / 60) + "h" + String(m % 60).padStart(2, "0");
 }
 function ultimaVez(nome) {
   for (let i = db.historico.length - 1; i >= 0; i--) {
@@ -170,6 +199,8 @@ function iniciar(id) {
 function viewSessao() {
   const s = db.sessao;
   $("#title").textContent = s.treinoNome;
+  const tick = () => { const el = $("#hdr-extra"); if (el && db.sessao) el.innerHTML = `<span class="timer">⏱ ${fmtTempo(Date.now() - new Date(db.sessao.inicio))}</span>`; };
+  tick(); clearInterval(timerId); timerId = setInterval(tick, 1000);
   let h = s.exercicios.map((e, ei) => `<div class="card">
     <h2>${esc(e.nome)}</h2>
     <div class="muted">${esc(e.grupo)} · Meta: ${esc(e.metaSeries)} × ${esc(e.metaReps)}</div>
@@ -205,11 +236,13 @@ function addSerie(ei) { const e = db.sessao.exercicios[ei]; const last = e.serie
 function rmSerie(ei) { db.sessao.exercicios[ei].series.pop(); save(); viewSessao(); }
 function finalizar() {
   const s = db.sessao;
-  db.historico.push({ id: uid(), data: new Date().toISOString(), treinoId: s.treinoId, treinoNome: s.treinoNome,
+  if (!confirm("Finalizar e salvar este treino?")) return;
+  db.historico.push({ id: uid(), data: s.inicio, fim: new Date().toISOString(), duracao: Date.now() - new Date(s.inicio),
+    treinoId: s.treinoId, treinoNome: s.treinoNome,
     exercicios: s.exercicios.map(e => ({ nome: e.nome, grupo: e.grupo,
       series: e.series.filter(x => x.feito || x.carga !== "" || x.reps !== "").map(x => ({ carga: x.carga, reps: x.reps })) }))
       .filter(e => e.series.length) });
-  db.sessao = null; save(); tab = "historico"; render();
+  db.sessao = null; verId = null; save(); tab = "historico"; render(); toast("Treino salvo");
 }
 function cancelar() { if (confirm("Descartar este treino sem salvar?")) { db.sessao = null; save(); render(); } }
 
@@ -260,9 +293,19 @@ function viewEditar() {
         <span class="muted">Repetições</span><input class="num" value="${esc(e.reps)}" placeholder="10" oninput="setEx(${i},'reps',this.value)">
       </div></div>`).join("")}</div>` :
     `<div class="card muted">Nenhum exercício ainda.</div>`;
-  h += `<div class="stack"><button class="btn" onclick="abrirBiblioteca()">+ Adicionar exercício</button>
+  h += `<div class="stack"><button class="btn sec" onclick="abrirBiblioteca()">+ Adicionar exercício</button>
+    <button class="btn ok" onclick="salvarTreino()">Salvar treino</button>
     <button class="btn danger" onclick="rmTreino()">Excluir treino</button></div>`;
   $("#app").innerHTML = h;
+}
+function salvarTreino() {
+  const t = treinoAtual();
+  if (!t.nome.trim()) t.nome = "Treino";
+  save(); editId = null; render(); toast("Treino salvo");
+}
+function toast(msg) {
+  const el = document.createElement("div"); el.className = "toast"; el.textContent = msg;
+  document.body.appendChild(el); setTimeout(() => el.remove(), 2000);
 }
 function toggleDia(d) { const t = treinoAtual(); t.dias = t.dias.includes(d) ? t.dias.filter(x => x !== d) : [...t.dias, d].sort(); save(); viewEditar(); }
 function setEx(i, k, v) { treinoAtual().exercicios[i][k] = v; save(); }
@@ -326,7 +369,10 @@ function viewHistorico() {
     const d = new Date(r.data);
     return `<div class="card">
       <div class="row"><div class="grow"><h2>${esc(r.treinoNome)}</h2>
-        <div class="muted">${DIAS_LONGO[d.getDay()]}, ${d.toLocaleDateString("pt-BR")}</div></div>
+        <div class="muted">${DIAS_LONGO[d.getDay()]}, ${d.toLocaleDateString("pt-BR")} às ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</div>
+        <div style="margin-top:4px"><span class="stat">⏱ ${r.duracao ? fmtDur(r.duracao) : "-"}</span>
+          <span class="stat">🏋️ ${r.exercicios.length} exercício(s)</span>
+          <span class="stat">${r.exercicios.reduce((a, e) => a + e.series.length, 0)} série(s)</span></div></div>
         <button class="icon" onclick="rmHist('${r.id}')">✕</button></div>
       ${r.exercicios.map(e => `<div class="ex"><b>${esc(e.nome)}</b><div style="margin-top:4px">
         ${e.series.map((s, i) => `<span class="pill">${i + 1}: ${esc(s.carga || "-")}kg × ${esc(s.reps || "-")}</span>`).join("")}</div></div>`).join("")}
