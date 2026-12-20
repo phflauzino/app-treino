@@ -126,6 +126,10 @@
   .rest-prog { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(79,140,255,.15); transition: width 1s linear; }
   .rest-t { font-size: 22px; font-variant-numeric: tabular-nums; }
   #rest-float .sm { margin-left: 4px; }
+  .dica { font-size: 13px; color: var(--muted); background: rgba(245,165,36,.08); border: 1px dashed rgba(245,165,36,.4);
+    border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
+  .protocolo { white-space: pre-wrap; background: var(--card2); border-radius: 10px; padding: 12px; margin-top: 10px; line-height: 1.5; }
+  .protocolo-ed { background: rgba(79,140,255,.08); border-color: rgba(79,140,255,.35); line-height: 1.5; }
   .stat { display: inline-flex; gap: 4px; align-items: center; margin-right: 12px; }
 </style>
 </head>
@@ -266,6 +270,15 @@ function fmtDur(ms) {
   return m < 60 ? m + " min" : Math.floor(m / 60) + "h" + String(m % 60).padStart(2, "0");
 }
 const num = v => parseFloat(String(v ?? "").replace(",", ".")) || 0;
+// Blocos: reps "8+3+3" e, no drop set, cargas "40/30/20"
+const partes = v => String(v ?? "").split(/[+\/]/).map(x => x.trim()).filter(Boolean);
+const somaReps = v => partes(v).reduce((a, x) => a + num(x), 0);
+const maxCarga = v => Math.max(0, ...partes(v).map(num));
+function volSerie(x) {
+  const c = partes(x.carga).map(num), r = partes(x.reps).map(num);
+  if (c.length > 1 && c.length === r.length) return c.reduce((a, ci, i) => a + ci * r[i], 0);
+  return (c[0] || 0) * r.reduce((a, b) => a + b, 0);
+}
 function ultimaVez(nome, treinoId) {
   // Prefere o último treino igual a este; se não houver, a última vez que o exercício foi feito
   for (const mesmo of [true, false]) {
@@ -288,7 +301,7 @@ function ultimoTexto(nome, campo) {
 function recordeAnterior(nome) {
   let max = 0;
   for (const r of db.historico) for (const e of r.exercicios) if (e.nome === nome)
-    for (const s of e.series) max = Math.max(max, num(s.carga));
+    for (const s of e.series) max = Math.max(max, maxCarga(s.carga));
   return max;
 }
 function iniciar(id) {
@@ -300,9 +313,11 @@ function iniciar(id) {
       return { nome: e.nome, grupo: e.grupo, metaSeries: e.series, metaReps: e.reps, recorde: recordeAnterior(e.nome),
         ajustes: ultimoTexto(e.nome, "ajustes"), comentario: "", prevComentario: prev?.comentario || "",
         descanso: parseDescanso(e.descanso), tecnica: e.tecnica || "", orientacao: e.obs || "",
-        series: Array.from({ length: +e.series || 1 }, (_, i) => ({
-          carga: "", reps: "", feito: false,
-          prevCarga: prev?.series[i]?.carga ?? "", prevReps: prev?.series[i]?.reps ?? "" })) };
+        protocolo: e.tecnica ? (e.protocolo ?? TECNICAS[e.tecnica]?.modelo ?? "") : "",
+        series: [...Array.from({ length: +e.series || 1 }, () => ({ tipo: "normal" })),
+                 ...(TECNICAS[e.tecnica]?.modo === "backoff" ? [{ tipo: "backoff" }] : [])]
+          .map((x, i) => ({ ...x, carga: "", reps: "", feito: false,
+            prevCarga: prev?.series[i]?.carga ?? "", prevReps: prev?.series[i]?.reps ?? "" })) };
     })
   };
   save(); render();
@@ -312,7 +327,7 @@ function marcarRecordes(e) {
   let max = e.recorde || 0;
   const temHistorico = max > 0;
   e.series.forEach(st => {
-    const c = num(st.carga);
+    const c = maxCarga(st.carga);
     st.recorde = temHistorico && st.feito && c > max;
     if (st.feito) max = Math.max(max, c);
   });
@@ -329,16 +344,17 @@ function viewSessao() {
     <div class="muted">${esc(e.grupo)} · Meta: ${esc(e.metaSeries)} × ${esc(e.metaReps)}${e.recorde ? ` · Recorde: ${esc(e.recorde)}kg` : ""}</div>
     ${e.descanso || e.tecnica ? `<div class="tags">
       ${e.descanso ? `<span class="pill">⏲ Descanso ${fmtTempo(e.descanso * 1000)}</span>` : ""}
-      ${e.tecnica ? `<button class="pill tec" onclick="verTecnica('${e.tecnica}')">⚡ ${esc(TECNICAS[e.tecnica]?.nome || e.tecnica)} ⓘ</button>` : ""}</div>` : ""}
+      ${e.tecnica ? `<button class="pill tec" onclick="verTecnica(${ei})">⚡ ${esc(TECNICAS[e.tecnica]?.nome || e.tecnica)} ⓘ</button>` : ""}</div>` : ""}
+    ${dicaAnotacao(e)}
     ${e.orientacao ? `<div class="note orient">📝 ${esc(e.orientacao)}</div>` : ""}
     <div class="sets">
       <div class="hd">Série</div><div class="hd">Último treino</div><div class="hd">Carga (kg)</div><div class="hd">Reps</div><div class="hd">Feito</div>
       ${e.series.map((st, si) => `
         <button class="n tipo" onclick="menuSerie(${ei},${si})">${rotuloSerie(e.series, si)}</button>
         <div class="ant">${st.prevCarga !== "" || st.prevReps !== "" ? `${esc(st.prevCarga || "-")}kg × ${esc(st.prevReps || "-")}` : "—"}</div>
-        <input inputmode="decimal" value="${esc(st.carga)}" placeholder="${esc(st.prevCarga || "kg")}"
+        <input inputmode="${modoTec(e) === "drop" ? "text" : "decimal"}" value="${esc(st.carga)}" placeholder="${esc(st.prevCarga || (modoTec(e) === "drop" ? "40/30/20" : "kg"))}"
           oninput="setS(${ei},${si},'carga',this.value)">
-        <input inputmode="numeric" value="${esc(st.reps)}" placeholder="${esc(st.prevReps || String(e.metaReps).split(/[^0-9]/)[0] || "")}"
+        <input inputmode="${modoTec(e) === "blocos" || modoTec(e) === "drop" ? "tel" : "numeric"}" value="${esc(st.reps)}" placeholder="${esc(st.prevReps || (modoTec(e) === "blocos" || modoTec(e) === "drop" ? TECNICAS[e.tecnica].exemplo : String(e.metaReps).split(/[^0-9]/)[0] || ""))}"
           oninput="setS(${ei},${si},'reps',this.value)">
         <button class="chk ${st.feito ? "on" : ""}" onclick="toggleS(${ei},${si})">✓</button>`).join("")}
     </div>
@@ -381,11 +397,21 @@ function tickDescanso() {
       <button class="sm" onclick="ajustarDescanso(-15)">−15s</button><button class="sm" onclick="ajustarDescanso(15)">+15s</button>
       <button class="sm" onclick="pularDescanso()">Pular</button></div>`;
 }
-function verTecnica(k) {
-  const t = TECNICAS[k]; if (!t) return;
+const modoTec = e => TECNICAS[e.tecnica]?.modo || "";
+function dicaAnotacao(e) {
+  const m = modoTec(e), t = TECNICAS[e.tecnica];
+  if (m === "blocos") return `<div class="dica">✍️ Anote as repetições de cada bloco separadas por <b>+</b>, ex.: <b>${t.exemplo}</b></div>`;
+  if (m === "drop") return `<div class="dica">✍️ Anote as cargas separadas por <b>/</b> (ex.: <b>40/30/20</b>) e as repetições por <b>+</b> (ex.: <b>${t.exemplo}</b>)</div>`;
+  if (m === "backoff") return `<div class="dica">✍️ A série <span class="t-b">B</span> é o back-off: use uma carga 10 a 20% menor</div>`;
+  return "";
+}
+function verTecnica(ei) {
+  const e = db.sessao.exercicios[ei], t = TECNICAS[e.tecnica]; if (!t) return;
   $("#sheet-root").innerHTML = `<div class="sheet-bg" onclick="if(event.target===this)fecharSheet()"><div class="sheet">
     <div class="row" style="margin-bottom:10px"><h2 class="grow">⚡ ${esc(t.nome)}</h2><button class="icon" onclick="fecharSheet()">✕</button></div>
-    <div>${esc(t.desc)}</div><button class="btn" style="margin-top:14px" onclick="fecharSheet()">Entendi</button></div></div>`;
+    <div class="muted">${esc(t.desc)}</div>
+    ${e.protocolo ? `<div class="protocolo">${esc(e.protocolo)}</div>` : ""}
+    <button class="btn" style="margin-top:14px" onclick="fecharSheet()">Entendi</button></div></div>`;
 }
 function setS(ei, si, k, v) {
   const e = db.sessao.exercicios[ei];
@@ -446,7 +472,7 @@ function finalizar() {
       series: e.series.filter(x => x.feito || x.carga !== "" || x.reps !== "")
         .map(x => ({ carga: x.carga, reps: x.reps, recorde: !!x.recorde, tipo: x.tipo || "normal" })) }))
     .filter(e => e.series.length || e.comentario);
-  const volume = exercicios.reduce((a, e) => a + e.series.reduce((b, x) => b + num(x.carga) * num(x.reps), 0), 0);
+  const volume = exercicios.reduce((a, e) => a + e.series.reduce((b, x) => b + volSerie(x), 0), 0);
   const recordes = [];
   exercicios.forEach(e => e.series.forEach(x => x.recorde && recordes.push({ nome: e.nome, carga: x.carga, reps: x.reps })));
   const r = { id: uid(), data: s.inicio, fim: new Date().toISOString(), duracao: Date.now() - new Date(s.inicio),
@@ -479,13 +505,26 @@ function cancelar() { if (confirm("Descartar este treino sem salvar?")) { db.ses
 /* ---------- FICHA ---------- */
 const TECNICAS = {
   "": { nome: "Nenhuma técnica avançada", desc: "" },
-  "muscle-round": { nome: "Muscle Round", desc: "Várias mini-séries com a mesma carga (ex.: 6 × 4 reps) e cerca de 10 s de pausa entre elas." },
-  "back-off": { nome: "Back-off set", desc: "Depois da série principal, reduza a carga uns 10 a 20% e faça mais repetições." },
-  "myo-reps": { nome: "Myo-Reps", desc: "Uma série de ativação perto da falha e depois mini-séries de 3 a 5 reps com 3 a 5 respirações de pausa." },
-  "rest-pause": { nome: "Rest-Pause", desc: "Vá até a falha, descanse 10 a 20 s e continue com a mesma carga por mais algumas reps." },
-  "cluster": { nome: "Cluster-Set", desc: "Divida a série em blocos pequenos com 15 a 30 s de pausa entre eles." },
-  "drop-set": { nome: "Drop set", desc: "Ao chegar na falha, reduza a carga na hora e continue sem descanso." }
+  "muscle-round": { nome: "Muscle Round", modo: "blocos", exemplo: "4+4+4+4+4+4",
+    desc: "Várias mini-séries curtas com a mesma carga e pausas bem curtas. Muito volume em pouco tempo.",
+    modelo: "- Use uma carga com a qual você faria umas 12 repetições;\n- Faça 6 blocos de 4 repetições com essa mesma carga;\n- Descanse cerca de 10 segundos entre os blocos." },
+  "back-off": { nome: "Back-off set", modo: "backoff",
+    desc: "Uma série extra mais leve depois da série principal, para acumular volume com boa técnica.",
+    modelo: "- Depois da última série pesada, reduza a carga em 10 a 20%;\n- Faça 1 série com mais repetições, chegando perto da falha." },
+  "myo-reps": { nome: "Myo-Reps", modo: "blocos", exemplo: "12+4+4+3",
+    desc: "Uma série de ativação perto da falha seguida de mini-séries com pausas de poucas respirações.",
+    modelo: "- Faça uma série de ativação de 12 a 15 repetições, perto da falha;\n- Descanse 3 a 5 respirações (uns 15 segundos);\n- Faça mini-séries de 3 a 5 repetições com a mesma pausa;\n- Pare quando não conseguir completar 3 repetições." },
+  "rest-pause": { nome: "Rest-Pause", modo: "blocos", exemplo: "8+3+2+2",
+    desc: "Ir até a falha, pausar alguns segundos e continuar com a mesma carga.",
+    modelo: "- Na última série, vá até a falha;\n- Descanse 10 segundos e faça mais 3 blocos até a falha;\n- Mantenha 10 segundos de pausa entre cada bloco;\n- Todos os blocos devem ir até a falha." },
+  "cluster": { nome: "Cluster-Set", modo: "blocos", exemplo: "3+3+3+3",
+    desc: "A série é dividida em blocos pequenos com pausas curtas, permitindo usar mais carga.",
+    modelo: "- Divida a série em blocos de 2 a 3 repetições;\n- Descanse 15 a 30 segundos entre os blocos;\n- Use a mesma carga em todos os blocos, um pouco mais pesada que o normal." },
+  "drop-set": { nome: "Drop set", modo: "drop", exemplo: "10+6+4",
+    desc: "Ao chegar na falha, reduz a carga na hora e continua sem descanso.",
+    modelo: "- Faça a série até a falha;\n- Sem descansar, reduza a carga em 20 a 30% e continue até a falha;\n- Repita a redução mais 1 ou 2 vezes." }
 };
+
 const letraDe = t => String.fromCharCode(65 + Math.max(0, db.treinos.indexOf(t)));
 const totalSeries = t => t.exercicios.reduce((a, e) => a + (+e.series || 0), 0);
 function gruposDe(t) {
@@ -593,8 +632,10 @@ function viewEditar() {
         <div><span class="lbl">Descanso</span><input value="${esc(e.descanso || "")}" placeholder="01:30" oninput="setEx(${i},'descanso',this.value)"></div>
       </div>
       <span class="lbl">Técnica avançada</span>
-      <select onchange="setEx(${i},'tecnica',this.value);viewEditar()">${Object.entries(TECNICAS).map(([k, x]) => `<option value="${k}" ${k === (e.tecnica || "") ? "selected" : ""}>${x.nome}</option>`).join("")}</select>
-      ${e.tecnica ? `<div class="note">${TECNICAS[e.tecnica]?.desc || ""}</div>` : ""}
+      <select onchange="escolherTecnica(${i},this.value)">${Object.entries(TECNICAS).map(([k, x]) => `<option value="${k}" ${k === (e.tecnica || "") ? "selected" : ""}>${x.nome}</option>`).join("")}</select>
+      ${e.tecnica ? `<div class="note">${TECNICAS[e.tecnica]?.desc || ""}</div>
+        <span class="lbl">Como fazer (pode editar)</span>
+        <textarea class="protocolo-ed" rows="4" oninput="setEx(${i},'protocolo',this.value)">${esc(e.protocolo ?? TECNICAS[e.tecnica]?.modelo ?? "")}</textarea>` : ""}
       <span class="lbl">Observações</span>
       <textarea rows="2" placeholder="Ex.: cadência controlada, pausa de 1 s embaixo" oninput="setEx(${i},'obs',this.value)">${esc(e.obs || "")}</textarea>
     </div>`).join("") :
@@ -622,6 +663,12 @@ function toast(msg) {
 const manterScroll = fn => { const y = window.scrollY; fn(); window.scrollTo(0, y); };
 function toggleDia(d) { const t = treinoAtual(); t.dias = t.dias.includes(d) ? t.dias.filter(x => x !== d) : [...t.dias, d].sort(); save(); manterScroll(viewEditar); }
 function setEx(i, k, v) { treinoAtual().exercicios[i][k] = v; save(); }
+function escolherTecnica(i, k) {
+  const e = treinoAtual().exercicios[i], antigo = TECNICAS[e.tecnica]?.modelo;
+  // troca o texto pelo modelo da nova técnica, a não ser que a pessoa tenha escrito algo próprio
+  if (!e.protocolo || e.protocolo === antigo) e.protocolo = TECNICAS[k]?.modelo || "";
+  e.tecnica = k; save(); manterScroll(viewEditar);
+}
 function mover(i, dir) { const ex = treinoAtual().exercicios; [ex[i], ex[i + dir]] = [ex[i + dir], ex[i]]; save(); manterScroll(viewEditar); }
 function rmEx(i) { if (!confirm("Remover este exercício do treino?")) return; treinoAtual().exercicios.splice(i, 1); save(); manterScroll(viewEditar); }
 function duplicarEx(i) { const ex = treinoAtual().exercicios; ex.splice(i + 1, 0, { ...ex[i], id: uid() }); save(); manterScroll(viewEditar); toast("Exercício duplicado"); }
@@ -707,7 +754,7 @@ function viewHistorico() {
         <div style="margin-top:4px"><span class="stat">⏱ ${r.duracao ? fmtDur(r.duracao) : "-"}</span>
           <span class="stat">🏋️ ${r.exercicios.length} exercício(s)</span>
           <span class="stat">${r.exercicios.reduce((a, e) => a + e.series.length, 0)} série(s)</span></div>
-        <div style="margin-top:2px"><span class="stat">Volume: ${fmtKg(r.volume ?? r.exercicios.reduce((a, e) => a + e.series.reduce((b, x) => b + num(x.carga) * num(x.reps), 0), 0))}</span>
+        <div style="margin-top:2px"><span class="stat">Volume: ${fmtKg(r.volume ?? r.exercicios.reduce((a, e) => a + e.series.reduce((b, x) => b + volSerie(x), 0), 0))}</span>
           ${r.recordes ? `<span class="stat">🏅 ${r.recordes} recorde(s)</span>` : ""}</div></div>
         <button class="icon" onclick="rmHist('${r.id}')">✕</button></div>
       ${r.exercicios.map(e => `<div class="ex"><b>${esc(e.nome)}</b><div style="margin-top:4px">
