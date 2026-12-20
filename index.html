@@ -34,10 +34,10 @@
   .muted { color: var(--muted); font-size: 14px; }
   h2 { font-size: 17px; margin: 0 0 4px; }
   h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-  button.btn { background: var(--accent); color: #fff; border: 0; border-radius: 10px;
+  .btn { background: var(--accent); color: #fff; border: 0; border-radius: 10px;
     padding: 12px 16px; font-size: 16px; font-weight: 600; width: 100%; }
-  button.btn.sec { background: var(--card2); color: var(--text); }
-  button.btn.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+  .btn.sec { background: var(--card2); color: var(--text); }
+  .btn.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
   button.sm { background: var(--card2); color: var(--text); border: 0; border-radius: 8px; padding: 8px 12px; font-size: 14px; }
   button.icon { background: none; border: 0; color: var(--muted); font-size: 20px; padding: 6px 8px; }
   textarea { resize: vertical; font-family: inherit; }
@@ -67,8 +67,8 @@
   .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
   .prev { font-size: 12px; color: var(--muted); }
   .stack > * + * { margin-top: 8px; }
-  button.btn.ok { background: var(--ok); }
-  button.btn.big { padding: 18px; font-size: 20px; }
+  .btn.ok { background: var(--ok); }
+  .btn.big { padding: 18px; font-size: 20px; }
   .toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: var(--ok); color: #fff; padding: 10px 18px; border-radius: 999px; font-weight: 600; z-index: 30; }
   .timer { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; color: var(--ok); }
@@ -82,6 +82,9 @@
   .kpis > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 6px; }
   .kpis b { display: block; font-size: 18px; }
   .kpis span { font-size: 12px; color: var(--muted); }
+  button.vid { background: var(--card2); color: var(--accent); border: 0; border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .video { position: relative; padding-top: 56.25%; border-radius: 12px; overflow: hidden; background: #000; }
+  .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .stat { display: inline-flex; gap: 4px; align-items: center; margin-right: 12px; }
 </style>
 </head>
@@ -174,10 +177,40 @@ function viewPreview() {
   let h = ult ? `<div class="muted" style="margin-bottom:10px">Última vez: ${new Date(ult.data).toLocaleDateString("pt-BR")}${ult.duracao ? " · " + fmtDur(ult.duracao) : ""}</div>` : "";
   h += t.exercicios.length ? `<div class="card">${t.exercicios.map(e => `<div class="ex row">
       <div class="grow"><b>${esc(e.nome)}</b><div class="muted">${esc(e.grupo)}</div></div>
+      ${videoBtn(e.nome)}
       <span class="pill">${esc(e.series)} × ${esc(e.reps)}</span></div>`).join("")}</div>
     <button class="btn ok big" onclick="iniciar('${t.id}')">▶ Start</button>` :
     `<div class="card muted">Este treino ainda não tem exercícios. Adicione na aba Ficha.</div>`;
   $("#app").innerHTML = h;
+}
+/* ---------- Vídeos de execução ---------- */
+function videoBtn(nome) {
+  return `<button class="vid" onclick="event.stopPropagation();abrirVideo(${esc(JSON.stringify(nome))})">▶ Vídeo</button>`;
+}
+function ytId(url) {
+  const m = String(url).match(/(?:youtu\.be\/|v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
+  return m ? m[1] : null;
+}
+function abrirVideo(nome) {
+  db.videos ||= {};
+  const url = db.videos[nome], id = url && ytId(url);
+  const busca = "https://www.youtube.com/results?search_query=" + encodeURIComponent(nome + " execução correta");
+  $("#sheet-root").innerHTML = `<div class="sheet-bg" onclick="if(event.target===this)fecharSheet()"><div class="sheet">
+    <div class="row" style="margin-bottom:10px"><h2 class="grow">${esc(nome)}</h2><button class="icon" onclick="fecharSheet()">✕</button></div>
+    ${id ? `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&playsinline=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`
+      : url ? `<a class="btn" style="display:block;text-align:center;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener">Abrir vídeo salvo</a>`
+      : `<div class="muted" style="margin-bottom:10px">Toque em buscar, escolha um vídeo, copie o link (Compartilhar › Copiar link) e cole abaixo. Ele fica salvo para este exercício.</div>`}
+    <div class="stack" style="margin-top:12px">
+      <a class="btn sec" style="display:block;text-align:center;text-decoration:none" href="${busca}" target="_blank" rel="noopener">🔎 Buscar vídeos no YouTube</a>
+      <label class="lbl">${url ? "Trocar o link do vídeo" : "Link do vídeo"}</label>
+      <input id="vid-url" placeholder="https://youtu.be/..." value="${esc(url || "")}">
+      <button class="btn" onclick="salvarVideo(${esc(JSON.stringify(nome))})">Salvar vídeo</button>
+    </div></div></div>`;
+}
+function salvarVideo(nome) {
+  const v = $("#vid-url").value.trim();
+  if (v) db.videos[nome] = v; else delete db.videos[nome];
+  save(); abrirVideo(nome); toast(v ? "Vídeo salvo" : "Vídeo removido");
 }
 function fmtTempo(ms) {
   const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
@@ -245,7 +278,7 @@ function viewSessao() {
   tick(); clearInterval(timerId); timerId = setInterval(tick, 1000);
   s.exercicios.forEach(marcarRecordes);
   let h = s.exercicios.map((e, ei) => `<div class="card">
-    <h2>${esc(e.nome)}</h2>
+    <div class="row"><h2 class="grow">${esc(e.nome)}</h2>${videoBtn(e.nome)}</div>
     <div class="muted">${esc(e.grupo)} · Meta: ${esc(e.metaSeries)} × ${esc(e.metaReps)}${e.recorde ? ` · Recorde: ${esc(e.recorde)}kg` : ""}</div>
     <div class="sets">
       <div class="hd">Série</div><div class="hd">Último treino</div><div class="hd">Carga (kg)</div><div class="hd">Reps</div><div class="hd">Feito</div>
@@ -371,6 +404,7 @@ function viewEditar() {
   <h3>Exercícios</h3>`;
   h += t.exercicios.length ? `<div class="card">${t.exercicios.map((e, i) => `<div class="ex">
       <div class="row"><div class="grow"><b>${esc(e.nome)}</b><div class="muted">${esc(e.grupo)}</div></div>
+        ${videoBtn(e.nome)}
         <button class="icon" ${i ? "" : "disabled"} onclick="mover(${i},-1)">↑</button>
         <button class="icon" ${i < t.exercicios.length - 1 ? "" : "disabled"} onclick="mover(${i},1)">↓</button>
         <button class="icon" onclick="rmEx(${i})">✕</button></div>
